@@ -14,6 +14,11 @@ Sources, per app:
   live parsers                    bookokrat (--print-default-keybindings + keybindings.toml),
                                   zen (the profile's zen-keyboard-shortcuts.json),
                                   yazi (adds ~/.config/yazi/keymap.toml entries with a desc)
+  markdown guides                 the key tables of your own how-to guides: folders listed
+                                  in ~/.config/keyguides/markdown, one per line. A guide joins
+                                  with `keyguide: <app>` in its front matter; a table with a
+                                  Key(s) column is read, under its ## heading. A line
+                                  `<!-- keyguide: <app> -->` sends the next table elsewhere.
 Drop a new <app>.tsv in ~/.config/keyguides and it shows up in the picker.
 """
 import configparser, glob, json, os, re, subprocess, sys
@@ -181,19 +186,105 @@ def yazi_rows():
     return rows + tsv_rows("yazi")
 
 
+# ---- markdown guides: the key tables of your own docs ---------------------
+MARKDOWN_DIRS = os.path.join(GUIDES, "markdown")
+_markdown = None
+
+
+def md_clean(cell):
+    cell = cell.replace("\\|", "|")
+    cell = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", cell)   # [text](link) -> text
+    cell = re.sub(r"\*\*|`", "", cell)
+    cell = re.sub(r"<leader>", "Space ", cell, flags=re.I)
+    return re.sub(r"\s+", " ", cell).strip()
+
+
+def md_cells(line):
+    # split a table row on | that isn't escaped as \|
+    return [c for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+
+
+def md_guide(path, out):
+    lines = open(path, encoding="utf-8").read().split("\n")
+    title, apps, i = os.path.basename(path)[:-3], [], 0
+    if lines and lines[0].strip() == "---":
+        for i in range(1, len(lines)):
+            line = lines[i]
+            if line.strip() == "---":
+                break
+            m = re.match(r"(title|keyguide):\s*(.+)", line)
+            if m and m.group(1) == "title":
+                title = m.group(2).strip().strip('"')
+            elif m:
+                apps = [a.strip() for a in m.group(2).strip("[] ").split(",") if a.strip()]
+    section, target, fence = "", None, False
+    j = i + 1 if lines and lines[0].strip() == "---" else 0
+    while j < len(lines):
+        line = lines[j]
+        if line.startswith("```"):
+            fence = not fence
+        elif fence:
+            pass
+        elif re.match(r"##+\s", line):
+            section, target = line.lstrip("#").strip(), None
+        elif re.match(r"\s*<!--\s*keyguide:\s*(\S+)\s*-->", line):
+            target = re.match(r"\s*<!--\s*keyguide:\s*(\S+)\s*-->", line).group(1)
+        elif line.startswith("|") and j + 1 < len(lines) and re.match(r"\|[\s:|-]+\|?\s*$", lines[j + 1]):
+            header = [md_clean(c).lower() for c in md_cells(line)]
+            keycol = next((n for n, h in enumerate(header) if h in ("key", "keys")), None)
+            j += 2
+            rows = []
+            while j < len(lines) and lines[j].startswith("|"):
+                rows.append(md_cells(lines[j]))
+                j += 1
+            for app in ([target] if target else apps):
+                if keycol is None and not target:
+                    continue
+                k = keycol if keycol is not None else 0
+                others = [n for n in range(len(header)) if n != k]
+                for r in rows:
+                    if len(r) <= k or not md_clean(r[k]):
+                        continue
+                    cells = [(header[n], md_clean(r[n])) for n in others if n < len(r) and md_clean(r[n])]
+                    # several description columns (.tex | .qmd): name each one
+                    desc = cells[0][1] if len(others) == 1 and cells else \
+                        " · ".join(f"{h}: {v}" if h else v for h, v in cells)
+                    out.setdefault(app, []).append((md_clean(r[k]), desc, f"{title} · {section}" if section else title))
+            target = None
+            continue
+        j += 1
+
+
+def markdown_all():
+    global _markdown
+    if _markdown is None:
+        _markdown = {}
+        if os.path.exists(MARKDOWN_DIRS):
+            for d in open(MARKDOWN_DIRS, encoding="utf-8"):
+                d = os.path.expanduser(d.strip())
+                if d and not d.startswith("#"):
+                    for path in sorted(glob.glob(os.path.join(d, "*.md")), key=lambda p: os.path.basename(p)[:-3]):
+                        try:
+                            md_guide(path, _markdown)
+                        except Exception:
+                            pass
+    return _markdown
+
+
 LIVE = {"bookokrat": bookokrat_rows, "zen": zen_rows, "yazi": yazi_rows}
-TITLES = {"bookokrat": "Bookokrat (PDF)", "zen": "Zen Browser", "yazi": "Yazi"}
+TITLES = {"bookokrat": "Bookokrat (PDF)", "zen": "Zen Browser", "yazi": "Yazi", "nvim": "Neovim",
+          "lazydocker": "lazydocker", "tmux": "tmux"}
 ICONS = {"bookokrat": "", "zen": "󰈹", "yazi": "󰉋", "lazygit": "", "mpv": "", "imv": "",
-         "nvim": "", "obsidian": "󰠮"}
+         "nvim": "", "obsidian": "󰠮", "lazydocker": "", "tmux": ""}
 
 
 def apps():
     names = set(LIVE) | {os.path.basename(p)[:-4] for p in glob.glob(os.path.join(GUIDES, "*.tsv"))}
-    return sorted(names)
+    return sorted(names | set(markdown_all()))
 
 
 def rows_for(app):
-    rows = LIVE[app]() if app in LIVE else tsv_rows(app)
+    rows = (LIVE[app]() if app in LIVE else tsv_rows(app)) + markdown_all().get(app, [])
     # Group by section, keeping sections and rows in first-seen order.
     order = {}
     for _, _, sec in rows:

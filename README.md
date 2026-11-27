@@ -13,6 +13,14 @@ Press a key and get the shortcuts of the app you're in; start typing to filter.
   `keys<TAB>description[<TAB>section]`, `#` comments, and an optional first line
   `# title: Name`. Drop in a new file and it appears in the picker.
 
+- **Your own guides.** If you write how-to guides in markdown, keyguide shows
+  their key tables too, so a guide and the menu never disagree. List the
+  folders in `~/.config/keyguides/markdown`, one per line, and opt a guide in
+  with `keyguide: nvim` in its front matter: every table with a *Key* or
+  *Keys* column joins that app's list, under the guide's `##` heading. A line
+  `<!-- keyguide: tmux -->` right before a table sends that table to another
+  app.
+
 ## Install
 
 Needs Python 3, Hyprland and Omarchy (`omarchy-menu-select` shows the menu).
